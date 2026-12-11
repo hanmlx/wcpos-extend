@@ -2,13 +2,12 @@
 #
 # One-shot setup for the local stack: WordPress + WooCommerce + WCPOS Free + this add-on.
 #
-# Expects WCPOS Free cloned at ../woocommerce-pos relative to the plugin root, which is
-# where dev/docker-compose.yml mounts it from. Nothing in that checkout is ever written.
+# Expects WCPOS Free cloned at ../../woocommerce-pos relative to dev/, which is where
+# dev/docker-compose.yml mounts it from. Nothing in that checkout is ever written.
 #
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
-ROOT="$(cd .. && pwd)"
 FREE="$(cd ../.. && pwd)/woocommerce-pos"
 
 if [[ ! -d "$FREE" ]]; then
@@ -17,33 +16,80 @@ if [[ ! -d "$FREE" ]]; then
   exit 1
 fi
 
-echo "==> starting the stack"
-docker compose up -d
+compose() { docker compose -f docker-compose.yml "$@"; }
+# wp-cli runs with a raised memory limit: the full plugin set does not fit in the image default.
+wp() { compose exec -T cli php -d memory_limit=1024M /usr/local/bin/wp --allow-root "$@"; }
 
-echo "==> installing WordPress (no-op when already installed)"
-docker compose exec -T cli wp core is-installed 2>/dev/null \
-  || docker compose exec -T cli wp core install \
-       --url=http://localhost:8899 --title="WCPOS Dev" \
-       --admin_user=admin --admin_password=admin \
-       --admin_email=admin@example.org --skip-email
+echo "==> starting the stack"
+compose up -d
+
+# The wordpress image writes wp-config.php on the first HTTP request, and wp-cli refuses to run
+# without it. Hit the site and poll, rather than guessing at a sleep: on a cold volume the first
+# request is what creates the file, and on a warm one it is already there.
+echo "==> waiting for wp-config.php"
+for _ in $(seq 1 90); do
+  if compose exec -T cli test -f /var/www/html/wp-config.php 2>/dev/null; then
+    break
+  fi
+  curl -s -o /dev/null "http://localhost:8899/" || true
+  sleep 2
+done
+if ! compose exec -T cli test -f /var/www/html/wp-config.php 2>/dev/null; then
+  echo "error: wp-config.php never appeared" >&2
+  exit 1
+fi
+
+echo "==> installing WordPress"
+if ! wp core is-installed 2>/dev/null; then
+  wp core install \
+    --url=http://localhost:8899 --title="WCPOS Dev" \
+    --admin_user=admin --admin_password=admin \
+    --admin_email=admin@example.org --skip-email
+fi
 
 echo "==> installing WooCommerce"
-docker compose exec -T cli wp plugin is-installed woocommerce 2>/dev/null \
-  || docker compose exec -T cli wp plugin install woocommerce --version=11.2.2 --activate --force
+if ! wp plugin is-installed woocommerce 2>/dev/null; then
+  wp plugin install woocommerce --version=11.2.2 --activate --force
+fi
+wp plugin is-active woocommerce || wp plugin activate woocommerce
 
-echo "==> activating WCPOS Free, then this add-on (Free must load first)"
-docker compose exec -T cli wp plugin activate woocommerce-pos
-docker compose exec -T cli wp plugin activate wcpos-extend
+# Free must be active before this add-on: it declares Free in Requires Plugins, and WordPress
+# refuses the activation outright while the dependency is inactive. The plugin list is briefly
+# unsettled right after a WooCommerce install, so retry instead of assuming one call lands.
+echo "==> activating WCPOS Free"
+for _ in 1 2 3; do
+  wp plugin is-active woocommerce-pos && break
+  wp plugin activate woocommerce-pos || true
+  sleep 2
+done
+wp plugin is-active woocommerce-pos || {
+  echo "error: could not activate woocommerce-pos" >&2
+  wp plugin list
+  exit 1
+}
 
-echo "==> turning off force_ssl (the POS 302s to https otherwise)"
-docker compose exec -T cli php -d memory_limit=1024M /usr/local/bin/wp eval '
+echo "==> activating this add-on"
+for _ in 1 2 3; do
+  wp plugin is-active wcpos-extend && break
+  wp plugin activate wcpos-extend || true
+  sleep 2
+done
+wp plugin is-active wcpos-extend || {
+  echo "error: could not activate wcpos-extend" >&2
+  wp plugin list
+  exit 1
+}
+
+# The POS 302s to https://localhost:8899 when force_ssl is on, which no local browser can serve.
+echo "==> turning off force_ssl"
+wp eval '
   $g = get_option( "woocommerce_pos_settings_general", array() );
   $g["force_ssl"] = false;
   update_option( "woocommerce_pos_settings_general", $g );
-' --allow-root
+'
 
 echo "==> seam health"
-docker compose exec -T cli php -d memory_limit=1024M /usr/local/bin/wp wcpos-extend seams --allow-root
+wp wcpos-extend seams
 
 echo
 echo "ready: http://localhost:8899/pos  (admin / admin)"

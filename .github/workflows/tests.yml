@@ -4,13 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly against upstream's tip: the seam check is the early-warning system for a WCPOS
+    # release that renames an extension point this add-on depends on.
+    - cron: '0 6 * * 1'
 
 jobs:
   lint:
     name: PHP lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Lint every PHP file
         run: |
           set -euo pipefail
@@ -28,7 +32,7 @@ jobs:
     name: Contract tests (no WordPress)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run the smoke harness
         run: docker run --rm -v "$PWD":/w -w /w php:8.2-cli php tests/smoke.php
 
@@ -36,27 +40,31 @@ jobs:
     name: Seam health against upstream WCPOS
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Clone WCPOS Free beside this checkout
         run: |
-          git clone --depth=1 https://github.com/wcpos/woocommerce-pos.git "$GITHUB_WORKSPACE/../woocommerce-pos"
+          set -euo pipefail
+          # dev/docker-compose.yml mounts ../../woocommerce-pos relative to dev/,
+          # which resolves to the parent of this repository.
+          git clone --depth=1 https://github.com/wcpos/woocommerce-pos.git \
+            "$(dirname "$GITHUB_WORKSPACE")/woocommerce-pos"
 
       - name: Install WCPOS Free runtime dependencies
         run: |
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE/../woocommerce-pos":/app -w /app \
+          set -euo pipefail
+          FREE="$(dirname "$GITHUB_WORKSPACE")/woocommerce-pos"
+          docker run --rm -v "$FREE":/app -w /app \
             -e COMPOSER_HOME=/tmp/composer composer:2 \
             install --no-dev --no-interaction --no-progress
 
-      - name: Bring up WordPress + WooCommerce + both plugins
+      - name: Bring up WordPress, WooCommerce, and both plugins
         run: ./dev/setup.sh
 
-      - name: Assert every seam is present
-        run: |
-          docker compose -f dev/docker-compose.yml exec -T cli \
-            php -d memory_limit=1024M /usr/local/bin/wp wcpos-extend seams --allow-root
-
-      - name: Dump debug log on failure
+      - name: Dump container state on failure
         if: failure()
-        run: docker compose -f dev/docker-compose.yml exec -T wp cat /var/www/html/wp-content/debug.log || true
+        run: |
+          docker compose -f dev/docker-compose.yml ps || true
+          docker compose -f dev/docker-compose.yml logs --tail=80 wp || true
+          docker compose -f dev/docker-compose.yml exec -T wp \
+            cat /var/www/html/wp-content/debug.log || true
