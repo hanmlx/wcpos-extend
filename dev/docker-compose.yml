@@ -1,0 +1,57 @@
+services:
+  db:
+    image: mysql:8.4
+    command: --sql-mode=""
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wp
+      MYSQL_PASSWORD: wp
+      MYSQL_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    volumes:
+      - db-data:/var/lib/mysql
+
+  wp:
+    image: wordpress:php8.2-apache
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8899:80"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+      WORDPRESS_DEBUG: 1
+    volumes:
+      - wp-core:/var/www/html
+      # The add-on under test, mounted straight from this checkout.
+      - ../:/var/www/html/wp-content/plugins/wcpos-extend
+      # WCPOS Free, cloned beside this repo and NEVER edited.
+      - ../../woocommerce-pos:/var/www/html/wp-content/plugins/woocommerce-pos
+      - ./php.ini:/usr/local/etc/php/conf.d/zz-wcpos.ini:ro
+
+  cli:
+    image: wordpress:cli-php8.2
+    depends_on:
+      - wp
+    user: "33:33"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+    volumes:
+      - wp-core:/var/www/html
+      - ../:/var/www/html/wp-content/plugins/wcpos-extend
+      - ../../woocommerce-pos:/var/www/html/wp-content/plugins/woocommerce-pos
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+volumes:
+  db-data:
+  wp-core:
