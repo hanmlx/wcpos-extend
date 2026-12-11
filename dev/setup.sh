@@ -80,6 +80,12 @@ wp plugin is-active wcpos-extend || {
   exit 1
 }
 
+# Pretty permalinks, so /wp-json/ and /pos resolve without ?rest_route=. The wordpress image
+# leaves the structure empty, which makes every REST URL a query string and 404s the POS page.
+echo "==> setting permalinks"
+wp rewrite structure '/%postname%/' --hard >/dev/null 2>&1 || true
+wp rewrite flush --hard >/dev/null 2>&1 || true
+
 # The POS 302s to https://localhost:8899 when force_ssl is on, which no local browser can serve.
 echo "==> turning off force_ssl"
 wp eval '

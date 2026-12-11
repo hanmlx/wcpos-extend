@@ -39,6 +39,23 @@ final class Bootstrap {
 		}
 		$this->booted = true;
 
+		// Stand down when the REAL WCPOS Pro is installed.
+		//
+		// Pro bundles a copy of Free, so on a Pro site both `class_exists( ...\Bootstrap )` and
+		// `function_exists( 'wcpos_is_pro_active' )` answer true — the same checks that prove Free
+		// is usable. Without this guard the add-on would boot beside Pro and register a second
+		// license section, a second report catalogue entry and a second is_pro filter, all of which
+		// Pro already owns.
+		//
+		// The discriminator is a constant we deliberately never define: Free's own
+		// Activator::pro_version_check() reads `\WCPOS\WooCommercePOSPro\PLUGIN_FILE`, so any real
+		// Pro declares it during its plugin include phase — before plugins_loaded, which is when
+		// this runs. Edition::define_constants() only defines VERSION and PLUGIN_PATH.
+		if ( \defined( 'WCPOS\\WooCommercePOSPro\\PLUGIN_FILE' )
+			|| \class_exists( 'WCPOS\\WooCommercePOSPro\\Activator' ) ) {
+			return;
+		}
+
 		// 1. Edition flag, two halves:
 		//    a. the constants Free tests with defined() where no filter exists (plugin-row CTA,
 		//       wcpos_pro_version on the wire) — must be in place before admin_init renders menus.
