@@ -1,0 +1,19 @@
+# Composer / build artefacts
+/vendor/
+/vendor_prefixed/
+/composer.lock
+
+# Node
+node_modules/
+.pnpm-store/
+.npm-cache/
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+
+# Local test scaffolding
+/phpunit.xml
+/phpunit.xml.dist
+.coverage/
